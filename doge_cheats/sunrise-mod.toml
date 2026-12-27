@@ -1,0 +1,14 @@
+# Cheats, one of Doge Client's official mods. `sunrise` is the game build it is made for:
+# packaging/android/official_mods.py writes it into the package.
+id = "doge_cheats"
+name = "Cheats"
+version = "1.0.0"
+description = "Doge Client's cheats, for single player and for servers whose rules allow them. Everything is off at first."
+authors = ["Iaroslav Derevenskikh"]
+license = "PolyForm-Shield-1.0.0"
+side = "client"
+api = "0.2"
+
+[native]
+game = "26.3"
+sunrise = "0000000000000000000000000000000000000000"
