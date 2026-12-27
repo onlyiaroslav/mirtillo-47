@@ -1,0 +1,21 @@
+[package]
+name = "smod-doge_opsec"
+version = "1.0.0"
+edition = "2024"
+license = "PolyForm-Shield-1.0.0"
+publish = false
+
+# The game's own crates, which a mod of the catalog cannot name: tools/android_native_sdk.py takes
+# them from the game it builds beside.
+[dependencies]
+sunrise-mod-api = { path = "../../crates/sunrise-mod-api" }
+sunrise-mod-host = { path = "../../crates/sunrise-mod-host", default-features = false }
+sunrise-client = { path = "../../crates/sunrise-client", default-features = false }
+sunrise-client-gameplay = { path = "../../crates/sunrise-client-gameplay", default-features = false }
+sunrise-game-data = { path = "../../crates/sunrise-game-data" }
+sunrise-gameplay-common = { path = "../../crates/sunrise-gameplay-common" }
+sunrise-sim = { path = "../../crates/sunrise-sim" }
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+winit = "0.30.13"

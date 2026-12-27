@@ -5,92 +5,93 @@
 //! on, until the player says that server allows cheats; the answer is kept for its address
 //! (`doge-cheats.json`). Single player needs no answer.
 //!
-//! The ones that see draw over the world (`world_shapes`, night vision); the ones that move work
-//! on the local player around its tick (`tick`, `before_move`); the rest send only what a player's
-//! own click would. The game calls it at the moments of `Addon`, and has none of this itself.
+//! What is tracked is drawn over the world (`trackers.rs`), the radar and the lists over the game
+//! (`hud.rs`); the cheats that move work on the local player around its tick (`tick`,
+//! `before_move`); the rest send only what a player's own click would. The game calls it at the
+//! moments of `Addon`, and has none of this itself.
+mod art;
+mod hud;
+mod page;
+mod trackers;
 use crate::game::ClientGame;
 use crate::game::client_side::addons::Addon;
-use crate::game::client_side::panel::{
-    TALL, TOP, button, card, corner, fit, hit, lines, row, switch, text,
-};
+use crate::game::client_side::panel::{corner, hit, kit, text};
+use hud::Side;
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use sunrise_client::{
-    gizmos::Gizmos,
-    hud::HudBatch,
-    ui_theme::{Face, Ui, color},
-};
+use sunrise_client::{gizmos::Gizmos, hud::HudBatch, ui_theme::Ui};
 use sunrise_gameplay_common::game::Screen;
 use sunrise_gameplay_common::game::side_ops::presentation::PresentationSideGameExt as _;
 use sunrise_sim::first_person_sim::{Hand, SwingAnimation};
 use sunrise_sim::menu::Input;
 use sunrise_sim::mobs::drops::is_monster;
 use sunrise_sim::sprint::Keys;
+use trackers::{From, Shape, Target, Trackers};
 use winit::event::{Touch, TouchPhase};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Cheat {
-    Fullbright,
-    PlayerEsp,
-    MobEsp,
-    ChestEsp,
-    Tracers,
-    OreFinder,
-    Fly,
-    Speed,
-    NoFall,
-    AutoSprint,
-    NoKnockback,
     AuraMobs,
     AuraPlayers,
     AutoTotem,
     SoftTotem,
     SoftAim,
+    NoKnockback,
+    Fly,
+    Speed,
+    NoFall,
+    AutoSprint,
+    Fullbright,
+    Radar,
+    List,
+    Info,
+    TargetCard,
 }
 
 /// The page's shelves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Shelf {
     #[default]
+    Track,
     Fight,
     Move,
-    See,
+    Screen,
 }
 
 impl Shelf {
-    const ALL: [Self; 3] = [Self::Fight, Self::Move, Self::See];
+    const ALL: [Self; 4] = [Self::Track, Self::Fight, Self::Move, Self::Screen];
 
     fn key(self) -> &'static str {
         match self {
             Self::Fight => "shelf.fight",
             Self::Move => "shelf.move",
-            Self::See => "shelf.see",
+            Self::Track => "shelf.track",
+            Self::Screen => "shelf.screen",
         }
     }
 }
 
 impl Cheat {
-    const ALL: [Self; 16] = [
-        Self::Fullbright,
-        Self::PlayerEsp,
-        Self::MobEsp,
-        Self::ChestEsp,
-        Self::Tracers,
-        Self::OreFinder,
-        Self::Fly,
-        Self::Speed,
-        Self::NoFall,
-        Self::AutoSprint,
-        Self::NoKnockback,
+    const ALL: [Self; 15] = [
         Self::AuraMobs,
         Self::AuraPlayers,
         Self::AutoTotem,
         Self::SoftTotem,
         Self::SoftAim,
+        Self::NoKnockback,
+        Self::Fly,
+        Self::Speed,
+        Self::NoFall,
+        Self::AutoSprint,
+        Self::Fullbright,
+        Self::Radar,
+        Self::List,
+        Self::Info,
+        Self::TargetCard,
     ];
 
     fn shelf(self) -> Shelf {
@@ -102,33 +103,37 @@ impl Cheat {
             | Self::SoftAim
             | Self::NoKnockback => Shelf::Fight,
             Self::Fly | Self::Speed | Self::NoFall | Self::AutoSprint => Shelf::Move,
-            Self::Fullbright
-            | Self::PlayerEsp
-            | Self::MobEsp
-            | Self::ChestEsp
-            | Self::Tracers
-            | Self::OreFinder => Shelf::See,
+            Self::Fullbright | Self::Radar | Self::List | Self::Info | Self::TargetCard => {
+                Shelf::Screen
+            }
         }
+    }
+
+    /// It only says things on the screen, and is no cheat to list among those that are on.
+    fn on_screen(self) -> bool {
+        matches!(
+            self,
+            Self::Radar | Self::List | Self::Info | Self::TargetCard
+        )
     }
 
     fn key(self) -> &'static str {
         match self {
-            Self::Fullbright => "fullbright",
-            Self::PlayerEsp => "player_esp",
-            Self::MobEsp => "mob_esp",
-            Self::ChestEsp => "chest_esp",
-            Self::Tracers => "tracers",
-            Self::OreFinder => "ore_finder",
-            Self::Fly => "fly",
-            Self::Speed => "speed",
-            Self::NoFall => "no_fall",
-            Self::AutoSprint => "auto_sprint",
-            Self::NoKnockback => "no_knockback",
             Self::AuraMobs => "aura_mobs",
             Self::AuraPlayers => "aura_players",
             Self::AutoTotem => "auto_totem",
             Self::SoftTotem => "soft_totem",
             Self::SoftAim => "soft_aim",
+            Self::NoKnockback => "no_knockback",
+            Self::Fly => "fly",
+            Self::Speed => "speed",
+            Self::NoFall => "no_fall",
+            Self::AutoSprint => "auto_sprint",
+            Self::Fullbright => "fullbright",
+            Self::Radar => "radar",
+            Self::List => "list",
+            Self::Info => "info",
+            Self::TargetCard => "target_card",
         }
     }
 }
@@ -161,18 +166,26 @@ const SOFT_AIM_REACH: f64 = 5.0;
 const SOFT_AIM_OFF: [f32; 2] = [2.5, 35.0];
 const SOFT_AIM_TURN: f32 = 32.0;
 
-const RED: u32 = 0xFFFF_4040;
-const ORANGE: u32 = 0xFFFF_A040;
-const GREEN: u32 = 0xFF60_E070;
-const GOLD: u32 = 0xFFF2_B63A;
+/// The colours of the ores looked for: diamond, gold, emerald, iron, debris.
+const ORE_INKS: [u32; 5] = [
+    0xFF5D_ECF5,
+    0xFFFC_EE4B,
+    0xFF2E_D968,
+    0xFFD8_AF93,
+    0xFFB0_6A50,
+];
 
 /// What is kept in `doge-cheats.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Kept {
+    #[serde(deserialize_with = "known")]
     on: BTreeSet<Cheat>,
     fly: u8,
     speed: u8,
+    trackers: Trackers,
+    /// The radar's side of the screen.
+    side: Side,
     /// The addresses of the servers the player said allow cheats.
     servers: BTreeSet<String>,
 }
@@ -183,9 +196,54 @@ impl Default for Kept {
             on: BTreeSet::new(),
             fly: 2,
             speed: 2,
+            trackers: Trackers::default(),
+            side: Side::default(),
             servers: BTreeSet::new(),
         }
     }
+}
+
+/// The cheats a file names, without the ones this version does not have.
+fn known<'de, D: serde::Deserializer<'de>>(from: D) -> Result<BTreeSet<Cheat>, D::Error> {
+    let names = Vec::<serde_json::Value>::deserialize(from)?;
+    Ok((names.into_iter())
+        .filter_map(|name| serde_json::from_value(name).ok())
+        .collect())
+}
+
+impl Kept {
+    /// What a file says. One from before the trackers had cheats for what they show now.
+    fn read(json: &[u8]) -> Option<Self> {
+        let file: serde_json::Value = serde_json::from_slice(json).ok()?;
+        let mut kept: Self = serde_json::from_value(file.clone()).ok()?;
+        if file.get("trackers").is_none() {
+            let old = file.get("on").and_then(|on| on.as_array());
+            for name in old.into_iter().flatten().filter_map(|n| n.as_str()) {
+                let boxed: &[Target] = match name {
+                    "player_esp" => &[Target::Players],
+                    "mob_esp" => &[Target::Hostile, Target::Peaceful],
+                    "chest_esp" => &[Target::Chests],
+                    "ore_finder" => &[Target::Ores],
+                    _ => &[],
+                };
+                for target in boxed {
+                    kept.trackers.change(*target, |t| t.boxed = true);
+                }
+                if name == "tracers" {
+                    kept.trackers.change(Target::Players, |t| t.line = true);
+                }
+            }
+        }
+        Some(kept)
+    }
+}
+
+/// One way a thing is tracked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    Box,
+    Line,
+    Dot,
 }
 
 /// Where the player is, as far as cheats go.
@@ -204,8 +262,15 @@ enum Act {
     Toggle(Cheat),
     Shelf(Shelf),
     AllOff,
-    Fly,
-    Speed,
+    Level(Cheat, u8),
+    Side(Side),
+    Look(Target),
+    Track(Target, Part),
+    Ink(Target),
+    Shape(Shape),
+    From(From),
+    Range(u16),
+    Labels(bool),
     Allow,
     Forbid,
 }
@@ -217,8 +282,17 @@ pub struct Cheats {
     active: bool,
     open: bool,
     shelf: Shelf,
+    /// The kind the trackers' preview shows.
+    looked: Target,
+    /// How many of each kind were near in the last frame of the world.
+    near: Cell<[usize; Target::ALL.len()]>,
+    motion: kit::Motion,
+    /// When the page's things began to move.
+    born: Born,
     /// Whom the player hit last with their own click, and when, for the soft aim.
     hit: Option<(i32, Instant)>,
+    /// The same, for the card of the fight.
+    fight: Option<(i32, Instant)>,
     /// The last frame, for how far the soft aim turns in this one.
     frame: Option<Instant>,
     /// The tick the soft totem goes to the hand.
@@ -234,6 +308,21 @@ pub struct Cheats {
     area: Cell<[f32; 4]>,
     density: Cell<f32>,
     finger: Option<u64>,
+}
+
+struct Born(Instant);
+
+impl Default for Born {
+    fn default() -> Self {
+        Self(Instant::now())
+    }
+}
+
+impl std::ops::Deref for Born {
+    type Target = Instant;
+    fn deref(&self) -> &Instant {
+        &self.0
+    }
 }
 
 fn tr(key: &str) -> String {
@@ -273,12 +362,13 @@ fn soft_turn(off: [f32; 2], seconds: f32) -> [f32; 2] {
 }
 
 fn ore(name: &str) -> Option<u32> {
+    let [diamond, gold, emerald, iron, debris] = ORE_INKS;
     Some(match name.strip_prefix("minecraft:")? {
-        "diamond_ore" | "deepslate_diamond_ore" => 0xFF5D_ECF5,
-        "ancient_debris" => 0xFFB0_6A50,
-        "emerald_ore" | "deepslate_emerald_ore" => 0xFF2E_D968,
-        "gold_ore" | "deepslate_gold_ore" | "nether_gold_ore" => 0xFFFC_EE4B,
-        "iron_ore" | "deepslate_iron_ore" => 0xFFD8_AF93,
+        "diamond_ore" | "deepslate_diamond_ore" => diamond,
+        "ancient_debris" => debris,
+        "emerald_ore" | "deepslate_emerald_ore" => emerald,
+        "gold_ore" | "deepslate_gold_ore" | "nether_gold_ore" => gold,
+        "iron_ore" | "deepslate_iron_ore" => iron,
         _ => return None,
     })
 }
@@ -293,7 +383,7 @@ impl Cheats {
         self.kept.get_or_insert_with(|| {
             std::fs::read(file())
                 .ok()
-                .and_then(|json| serde_json::from_slice(&json).ok())
+                .and_then(|json| Kept::read(&json))
                 .unwrap_or_default()
         })
     }
@@ -309,6 +399,10 @@ impl Cheats {
 
     fn runs(&self, cheat: Cheat) -> bool {
         self.active && self.kept.as_ref().is_some_and(|k| k.on.contains(&cheat))
+    }
+
+    fn tracks(&self, target: Target) -> bool {
+        self.active && (self.kept.as_ref()).is_some_and(|k| k.trackers.of(target).on())
     }
 }
 
@@ -476,7 +570,6 @@ impl Cheats {
     fn act(&mut self, game: &ClientGame<'_>, act: Act) {
         let server = game.server_address().map(address);
         let cheats = &mut *self;
-        let next = |level: u8| level % LEVELS + 1;
         match act {
             Act::Open => cheats.open = true,
             Act::Close => cheats.open = false,
@@ -487,9 +580,26 @@ impl Cheats {
                 }
             }
             Act::Shelf(shelf) => cheats.shelf = shelf,
-            Act::AllOff => cheats.kept().on.clear(),
-            Act::Fly => cheats.kept().fly = next(cheats.kept().fly),
-            Act::Speed => cheats.kept().speed = next(cheats.kept().speed),
+            Act::AllOff => {
+                cheats.kept().on.clear();
+                cheats.kept().trackers.all_off();
+            }
+            Act::Level(Cheat::Fly, level) => cheats.kept().fly = level,
+            Act::Level(_, level) => cheats.kept().speed = level,
+            Act::Side(side) => cheats.kept().side = side,
+            Act::Look(target) => cheats.looked = target,
+            Act::Track(target, part) => {
+                cheats.looked = target;
+                cheats.kept().trackers.change(target, |how| part.flip(how));
+            }
+            Act::Ink(target) => {
+                cheats.looked = target;
+                cheats.kept().trackers.next_ink(target);
+            }
+            Act::Shape(shape) => cheats.kept().trackers.shape = shape,
+            Act::From(from) => cheats.kept().trackers.from = from,
+            Act::Range(range) => cheats.kept().trackers.range = range,
+            Act::Labels(on) => cheats.kept().trackers.labels = on,
             Act::Allow => {
                 if let Some(server) = server {
                     cheats.kept().servers.insert(server);
@@ -501,7 +611,7 @@ impl Cheats {
                 }
             }
         }
-        if !matches!(act, Act::Open | Act::Close | Act::Shelf(_)) {
+        if !matches!(act, Act::Open | Act::Close | Act::Shelf(_) | Act::Look(_)) {
             self.save();
         }
     }
@@ -515,12 +625,12 @@ impl Addon for Cheats {
         self.active = place != Place::Server;
         self.ticks = self.ticks.wrapping_add(1);
         let ticks = self.ticks;
-        if !self.runs(Cheat::ChestEsp) {
+        if !self.tracks(Target::Chests) {
             self.chests.clear();
         } else if ticks.is_multiple_of(20) {
             self.chests = Self::chests_around(game);
         }
-        if self.runs(Cheat::OreFinder) {
+        if self.tracks(Target::Ores) {
             self.search_ores(game);
         } else {
             self.ores.clear();
@@ -539,8 +649,9 @@ impl Addon for Cheats {
 
     /// The player's click hit entity `id`.
     fn hit(&mut self, id: i32) {
+        self.fight = Some((id, Instant::now()));
         if self.runs(Cheat::SoftAim) {
-            self.hit = Some((id, Instant::now()));
+            self.hit = self.fight;
         }
     }
 
@@ -634,60 +745,8 @@ impl Addon for Cheats {
 
     /// Boxes and lines over the world, through walls.
     fn world_shapes(&self, game: &ClientGame<'_>, alpha: f32, camera: [f64; 3], g: &mut Gizmos) {
-        let cheats = self;
-        if !cheats.active || game.client.title.0.is_some() {
-            return;
-        }
-        let (players, mobs, tracers) = (
-            self.runs(Cheat::PlayerEsp),
-            self.runs(Cheat::MobEsp),
-            self.runs(Cheat::Tracers),
-        );
-        if players || mobs || tracers {
-            let look = sunrise_client::gizmos::view_vector(game.common.pitch, game.common.yaw);
-            let from = std::array::from_fn(|i| camera[i] + look[i] * 0.5);
-            for m in game.common.entities.mobs.iter().filter(|m| !m.removed) {
-                let player = &*m.kind.id == "minecraft:player";
-                if !(player && (players || tracers) || !player && mobs) {
-                    continue;
-                }
-                let ink = if player {
-                    RED
-                } else if is_monster(m.species()) {
-                    ORANGE
-                } else {
-                    GREEN
-                };
-                let at = |old: f64, new: f64| old + f64::from(alpha) * (new - old);
-                let (old, new) = (m.previous, m.core.position);
-                let feet = [at(old.x, new.x), at(old.y, new.y), at(old.z, new.z)];
-                let (half, tall) = (f64::from(m.width()) / 2.0, f64::from(m.height()));
-                if !player || players {
-                    g.cuboid_on_top(
-                        [feet[0] - half, feet[1], feet[2] - half],
-                        [feet[0] + half, feet[1] + tall, feet[2] + half],
-                        ink,
-                        2.5,
-                    );
-                }
-                if player && tracers {
-                    g.on_top.push(sunrise_client::gizmos::Line {
-                        start: from,
-                        end: [feet[0], feet[1] + tall / 2.0, feet[2]],
-                        color: ink,
-                        width: 2.0,
-                    });
-                }
-            }
-        }
-        let boxes = cheats
-            .chests
-            .iter()
-            .map(|at| (*at, GOLD))
-            .chain(cheats.ores.iter().copied());
-        for (at, ink) in boxes {
-            let low = at.map(f64::from);
-            g.cuboid_on_top(low, low.map(|v| v + 1.0), ink, 2.0);
+        if self.active && game.client.title.0.is_none() {
+            self.draw_marks(game, alpha, camera, g);
         }
     }
 
@@ -704,12 +763,7 @@ impl Addon for Cheats {
         }
         let d = self.density.get().max(0.1);
         let at = [touch.location.x as f32 / d, touch.location.y as f32 / d];
-        let act = self
-            .buttons
-            .borrow()
-            .iter()
-            .find(|(r, _)| hit(*r, at))
-            .map(|(_, act)| *act);
+        let act = kit::at(&self.buttons.borrow(), at);
         if act.is_none() && !hit(self.area.get(), at) {
             return false;
         }
@@ -720,12 +774,18 @@ impl Addon for Cheats {
         true
     }
 
-    /// The Cheats button on the pause menu, under Schematics, and its page.
+    /// The Cheats button on the pause menu, under Schematics, and its page; what they keep on the
+    /// screen while the player plays.
     fn draw(&mut self, game: &mut ClientGame<'_>, batch: &mut HudBatch, at: Option<[f32; 4]>) {
         self.buttons.borrow_mut().clear();
         self.area.set([0.0; 4]);
         let Some(at) = at else {
             self.open = false;
+            if self.active && game.plays_in_view() {
+                let mut ui = Ui::new(&game.client.gui.atlas, batch, (-1.0, -1.0));
+                self.draw_screen(game, &mut ui);
+                ui.finish();
+            }
             return;
         };
         let place = self.place(game);
@@ -735,7 +795,8 @@ impl Addon for Cheats {
         cheats.density.set(ui.density);
         let mut drawn = Vec::new();
         let area = if cheats.open {
-            cheats.draw_page(&mut ui, &mut drawn, place)
+            let server = game.server_address().map(address);
+            cheats.draw_page(&mut ui, &mut drawn, place, server.as_deref())
         } else {
             corner(&mut ui, &mut drawn, at, &tr("title"), Act::Open)
         };
@@ -756,121 +817,6 @@ impl Addon for Cheats {
     fn takes_knockback(&self) -> bool {
         !self.runs(Cheat::NoKnockback)
     }
-}
-
-impl Cheats {
-    fn draw_page(
-        &self,
-        ui: &mut Ui<'_>,
-        drawn: &mut Vec<([f32; 4], Act)>,
-        place: Place,
-    ) -> [f32; 4] {
-        let whole = [0.0, 0.0, ui.w, ui.h];
-        let (x, w) = card(ui, drawn, &tr("title"), Act::Close);
-        let mut y = TOP;
-        if place == Place::Server {
-            // Nothing to switch before the answer.
-            for key in ["ask", "warn"] {
-                let ink = if key == "ask" {
-                    color::text()
-                } else {
-                    color::MUTED
-                };
-                for line in lines(ui, 18.0, &tr(key), w) {
-                    ui.text(Face::Regular, 18.0, x, y, ink, &line);
-                    y += 27.0;
-                }
-                y += 10.0;
-            }
-            let half = (w - 10.0) / 2.0;
-            let yes = [x, y, half, 52.0];
-            button(ui, drawn, yes, &tr("allow"), Act::Allow, false);
-            let no = [x + half + 10.0, y, half, 52.0];
-            button(ui, drawn, no, &tr("no"), Act::Close, true);
-            return whole;
-        }
-        let default = Kept::default();
-        let kept = self.kept.as_ref().unwrap_or(&default);
-        // The shelves, each with how many of its cheats are on; then all off at once.
-        let off = 190.0;
-        let shelves = Shelf::ALL.map(|shelf| {
-            let on = kept.on.iter().filter(|c| c.shelf() == shelf).count();
-            let name = tr(shelf.key());
-            let text = if on > 0 {
-                format!("{name} ({on})")
-            } else {
-                name
-            };
-            (text, Act::Shelf(shelf), shelf == self.shelf)
-        });
-        row(ui, drawn, [x, y, w - off - 12.0, TALL], shelves.into());
-        let rect = [x + w - off, y, off, TALL];
-        let (text, act) = if place == Place::Allowed {
-            (tr("forbid"), Act::Forbid)
-        } else {
-            (tr("all_off"), Act::AllOff)
-        };
-        button(ui, drawn, rect, &text, act, false);
-        y += TALL + 18.0;
-        let gap = 14.0;
-        let cw = (w - gap) / 2.0;
-        let cards = Cheat::ALL.into_iter().filter(|c| c.shelf() == self.shelf);
-        let rows = cards.clone().count().div_ceil(2);
-        let ch = ((ui.h - 16.0 - y) / rows as f32 - gap).clamp(84.0, 132.0);
-        for (i, cheat) in cards.enumerate() {
-            let at = [
-                x + (i % 2) as f32 * (cw + gap),
-                y + (i / 2) as f32 * (ch + gap),
-            ];
-            draw_card(ui, drawn, [at[0], at[1], cw, ch], cheat, kept);
-        }
-        whole
-    }
-}
-
-/// A cheat's card: its name and what it does, its level where it has one, and its switch. The
-/// whole card switches it; one that is on is lit.
-fn draw_card(
-    ui: &mut Ui<'_>,
-    drawn: &mut Vec<([f32; 4], Act)>,
-    [x, y, w, h]: [f32; 4],
-    cheat: Cheat,
-    kept: &Kept,
-) {
-    let on = kept.on.contains(&cheat);
-    let ground = if on {
-        color::with_alpha(color::accent(), 0.14)
-    } else {
-        color::with_alpha(color::raised(), 0.6)
-    };
-    ui.rounded(x, y, w, h, 16.0, ground);
-    let level = match cheat {
-        Cheat::Fly => Some((kept.fly, Act::Fly)),
-        Cheat::Speed => Some((kept.speed, Act::Speed)),
-        _ => None,
-    };
-    let (sw, lw) = (64.0, 84.0);
-    let mut right = x + w - 18.0 - sw;
-    switch(ui, [right, y + (h - 36.0) / 2.0, sw, 36.0], on);
-    if let Some((level, act)) = level {
-        right -= lw + 14.0;
-        let rect = [right, y + (h - 42.0) / 2.0, lw, 42.0];
-        // Before the card in the list, so its own touch comes first.
-        button(ui, drawn, rect, &format!("{level}/{LEVELS}"), act, false);
-    }
-    let left = x + 22.0;
-    let room = right - left - 14.0;
-    let about = lines(ui, 15.0, &tr(&format!("{}.about", cheat.key())), room);
-    let most = (((h - 40.0) / 20.0) as usize).clamp(1, 3);
-    let tall = 28.0 + about.len().min(most) as f32 * 20.0;
-    let top = y + (h - tall) / 2.0;
-    let name = fit(ui, Face::Semibold, 19.0, &tr(cheat.key()), room);
-    ui.text(Face::Semibold, 19.0, left, top, color::text(), &name);
-    for (i, line) in about.iter().take(most).enumerate() {
-        let ly = top + 28.0 + i as f32 * 20.0;
-        ui.text(Face::Regular, 15.0, left, ly, color::MUTED, line);
-    }
-    drawn.push(([x, y, w, h], Act::Toggle(cheat)));
 }
 
 #[cfg(test)]
@@ -908,6 +854,15 @@ mod tests {
         let json = serde_json::to_string(&kept).unwrap();
         assert_eq!(serde_json::from_str::<Kept>(&json).unwrap(), kept);
         assert_eq!(serde_json::from_str::<Kept>("{}").unwrap(), Kept::default());
+        // Before the trackers: the servers and the cheats stay, and what was shown still is.
+        let old =
+            br#"{"on":["fly","player_esp","tracers","ore_finder"],"fly":3,"servers":["6b6t.org"]}"#;
+        let kept = Kept::read(old).unwrap();
+        assert_eq!(kept.on, BTreeSet::from([Cheat::Fly]));
+        assert!(kept.servers.contains("6b6t.org") && kept.fly == 3);
+        let players = kept.trackers.of(Target::Players);
+        assert!(players.boxed && players.line && !players.radar);
+        assert_eq!(kept.trackers.how_many_on(), 2);
     }
 
     #[test]
@@ -950,9 +905,9 @@ mod tests {
 
     #[test]
     fn every_cheat_has_its_shelf_and_every_shelf_fits() {
-        for shelf in Shelf::ALL {
+        for shelf in Shelf::ALL.into_iter().filter(|s| *s != Shelf::Track) {
             let n = Cheat::ALL.iter().filter(|c| c.shelf() == shelf).count();
-            assert!((1..=6).contains(&n), "{shelf:?}: {n}");
+            assert!((1..=7).contains(&n), "{shelf:?}: {n}");
         }
         let names: BTreeSet<_> = Cheat::ALL.iter().map(|c| c.key()).collect();
         assert_eq!(names.len(), Cheat::ALL.len());

@@ -8,6 +8,7 @@ extern crate sunrise_mod_host as _;
 mod game {
     pub use sunrise_client_gameplay::game::*;
 }
+#[path = "cheats.rs"]
 mod cheats;
 
 const LANG: &[(&str, &str)] = &[

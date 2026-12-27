@@ -1,0 +1,14 @@
+# OpSec, one of Doge Client's official mods. `sunrise` is the game build it is made for:
+# packaging/android/official_mods.py writes it into the package.
+id = "doge_opsec"
+name = "OpSec"
+version = "1.0.0"
+description = "Keeps from servers what they have no need to know: your home network, your mods and keys, your signed chat."
+authors = ["Iaroslav Derevenskikh"]
+license = "PolyForm-Shield-1.0.0"
+side = "client"
+api = "0.2"
+
+[native]
+game = "26.3"
+sunrise = "0000000000000000000000000000000000000000"
