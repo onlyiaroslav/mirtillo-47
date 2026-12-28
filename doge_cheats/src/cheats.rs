@@ -55,6 +55,8 @@ enum Cheat {
 /// The page's shelves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Shelf {
+    /// The starred ones, and what is on.
+    Quick,
     #[default]
     Track,
     Fight,
@@ -63,10 +65,17 @@ enum Shelf {
 }
 
 impl Shelf {
-    const ALL: [Self; 4] = [Self::Track, Self::Fight, Self::Move, Self::Screen];
+    const ALL: [Self; 5] = [
+        Self::Quick,
+        Self::Track,
+        Self::Fight,
+        Self::Move,
+        Self::Screen,
+    ];
 
     fn key(self) -> &'static str {
         match self {
+            Self::Quick => "shelf.quick",
             Self::Fight => "shelf.fight",
             Self::Move => "shelf.move",
             Self::Track => "shelf.track",
@@ -138,6 +147,8 @@ impl Cheat {
     }
 }
 
+/// The most cheats with a star: their buttons fit one row over the game.
+const STARS: usize = 5;
 /// How far the auras reach, from the eyes to the nearest point of a body: a player's own reach.
 const REACH: f64 = 3.0;
 /// How far chests are shown, in blocks, and how far ores are looked for.
@@ -184,7 +195,10 @@ struct Kept {
     fly: u8,
     speed: u8,
     trackers: Trackers,
-    /// The radar's side of the screen.
+    /// The ones with a star, in the order they got it: buttons on the screen while playing.
+    #[serde(deserialize_with = "known")]
+    stars: Vec<Cheat>,
+    /// The radar's side of the screen, and the buttons'.
     side: Side,
     /// The addresses of the servers the player said allow cheats.
     servers: BTreeSet<String>,
@@ -197,6 +211,7 @@ impl Default for Kept {
             fly: 2,
             speed: 2,
             trackers: Trackers::default(),
+            stars: Vec::new(),
             side: Side::default(),
             servers: BTreeSet::new(),
         }
@@ -204,7 +219,11 @@ impl Default for Kept {
 }
 
 /// The cheats a file names, without the ones this version does not have.
-fn known<'de, D: serde::Deserializer<'de>>(from: D) -> Result<BTreeSet<Cheat>, D::Error> {
+fn known<'de, D, C>(from: D) -> Result<C, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    C: FromIterator<Cheat>,
+{
     let names = Vec::<serde_json::Value>::deserialize(from)?;
     Ok((names.into_iter())
         .filter_map(|name| serde_json::from_value(name).ok())
@@ -212,6 +231,18 @@ fn known<'de, D: serde::Deserializer<'de>>(from: D) -> Result<BTreeSet<Cheat>, D
 }
 
 impl Kept {
+    /// Gives `cheat` a star, or takes it. The oldest goes when there is no room for one more.
+    fn star(&mut self, cheat: Cheat) {
+        if let Some(at) = self.stars.iter().position(|c| *c == cheat) {
+            self.stars.remove(at);
+            return;
+        }
+        if self.stars.len() >= STARS {
+            self.stars.remove(0);
+        }
+        self.stars.push(cheat);
+    }
+
     /// What a file says. One from before the trackers had cheats for what they show now.
     fn read(json: &[u8]) -> Option<Self> {
         let file: serde_json::Value = serde_json::from_slice(json).ok()?;
@@ -260,6 +291,7 @@ enum Act {
     Open,
     Close,
     Toggle(Cheat),
+    Star(Cheat),
     Shelf(Shelf),
     AllOff,
     Level(Cheat, u8),
@@ -579,6 +611,7 @@ impl Cheats {
                     on.insert(cheat);
                 }
             }
+            Act::Star(cheat) => cheats.kept().star(cheat),
             Act::Shelf(shelf) => cheats.shelf = shelf,
             Act::AllOff => {
                 cheats.kept().on.clear();
@@ -783,8 +816,11 @@ impl Addon for Cheats {
             self.open = false;
             if self.active && game.plays_in_view() {
                 let mut ui = Ui::new(&game.client.gui.atlas, batch, (-1.0, -1.0));
-                self.draw_screen(game, &mut ui);
+                self.density.set(ui.density);
+                let mut drawn = Vec::new();
+                self.draw_screen(game, &mut ui, &mut drawn);
                 ui.finish();
+                *self.buttons.borrow_mut() = drawn;
             }
             return;
         };
@@ -866,6 +902,24 @@ mod tests {
     }
 
     #[test]
+    fn a_star_is_given_and_taken_and_the_oldest_makes_room() {
+        let mut kept = Kept::default();
+        kept.star(Cheat::Fly);
+        kept.star(Cheat::Speed);
+        kept.star(Cheat::Fly);
+        assert_eq!(kept.stars, [Cheat::Speed]);
+        for cheat in Cheat::ALL.into_iter().filter(|c| *c != Cheat::Speed) {
+            kept.star(cheat);
+        }
+        assert_eq!(kept.stars.len(), STARS);
+        assert!(!kept.stars.contains(&Cheat::Speed));
+        // A star turns nothing on, and a name from another version is left out.
+        assert!(kept.on.is_empty());
+        let read = Kept::read(br#"{"stars":["fly","gone","radar"]}"#).unwrap();
+        assert_eq!(read.stars, [Cheat::Fly, Cheat::Radar]);
+    }
+
+    #[test]
     fn ores_and_chests_are_told_by_name() {
         assert!(ore("minecraft:deepslate_diamond_ore").is_some());
         assert!(ore("minecraft:diamond_block").is_none());
@@ -905,7 +959,7 @@ mod tests {
 
     #[test]
     fn every_cheat_has_its_shelf_and_every_shelf_fits() {
-        for shelf in Shelf::ALL.into_iter().filter(|s| *s != Shelf::Track) {
+        for shelf in [Shelf::Fight, Shelf::Move, Shelf::Screen] {
             let n = Cheat::ALL.iter().filter(|c| c.shelf() == shelf).count();
             assert!((1..=7).contains(&n), "{shelf:?}: {n}");
         }

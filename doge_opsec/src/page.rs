@@ -457,8 +457,6 @@ impl Addon for Privacy {
     }
 }
 
-const ROW: f32 = 67.0;
-
 impl Privacy {
     /// `server` is the one joined and whether what it is sent is encrypted.
     fn draw_page(
@@ -508,40 +506,37 @@ impl Privacy {
             _ => tr("shelf.guard.about"),
         };
         let mut y = kit::title(ui, drawn, at, &tr("shelf.guard"), &about, Act::Close);
-        let w = w.min(1000.0);
         let levels = Level::ALL
             .map(|level| (tr(level.key()), Act::Level(level), level.kept() == kept))
             .into();
         kit::segments(ui, drawn, [x, y, w, 46.0], levels);
-        y += 52.0;
-        for switch in Switch::ALL {
+        y += 46.0 + kit::GAP;
+        let (places, y) = kit::grid([x, y, w], &[false; Switch::ALL.len()]);
+        for (switch, rect) in Switch::ALL.into_iter().zip(places) {
             let knob = f32::from(u8::from(*kept.of(switch)));
-            let knob = self.motion.to(switch.key(), knob);
             let (name, about) = (tr(switch.key()), tr(&format!("{}.about", switch.key())));
-            let rect = [x, y, w, ROW];
-            kit::switch_row(
-                ui,
-                drawn,
-                rect,
-                (&name, &about),
-                Act::Turn(switch),
-                knob,
-                0.0,
-            );
-            y += ROW;
+            let card = kit::Card {
+                name: &name,
+                about: &about,
+                act: Act::Turn(switch),
+                knob: self.motion.to(switch.key(), knob),
+                star: None,
+                choices: Vec::new(),
+            };
+            kit::card(ui, drawn, rect, card);
         }
         // Three ways to sign, not two.
         let choices = Signing::ALL
             .map(|s| (tr(s.key()), Act::Signing(s), s == kept.signing))
             .into();
-        let sw = 370.0;
-        ui.text(Face::Semibold, 18.0, x, y + 9.0, kit::INK, &tr("signing"));
-        let room = w - sw - 24.0;
-        let about = lines(ui, 15.0, &tr("signing.about"), room);
-        let about = fit(ui, Face::Regular, 15.0, &about.join(" "), room);
-        ui.text(Face::Regular, 15.0, x, y + 35.0, kit::SOFT, &about);
-        let place = [x + w - sw, y + (ROW - 44.0) / 2.0, sw, 44.0];
-        kit::segments(ui, drawn, place, choices);
+        let sw = (w - kit::GAP) / 2.0;
+        ui.text(Face::Semibold, 18.0, x, y, kit::INK, &tr("signing"));
+        let about = lines(ui, 15.0, &tr("signing.about"), w - sw - kit::GAP);
+        for (i, line) in about.iter().take(2).enumerate() {
+            let ty = y + 27.0 + i as f32 * 20.0;
+            ui.text(Face::Regular, 15.0, x, ty, kit::SOFT, line);
+        }
+        kit::segments(ui, drawn, [x + w - sw, y + 6.0, sw, 46.0], choices);
         whole
     }
 }

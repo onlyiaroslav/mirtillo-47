@@ -9,7 +9,6 @@ use sunrise_client::ui_theme::{Face, Ui, color};
 
 type Drawn = kit::Drawn<Act>;
 
-const ROW: f32 = 78.0;
 const TRACK_ROW: f32 = 55.0;
 /// The table's columns for a box, a line and a dot, and its colour.
 const TICK: f32 = 84.0;
@@ -34,6 +33,7 @@ impl Cheats {
                 .map(|shelf| kit::Entry {
                     name: tr(shelf.key()),
                     count: match shelf {
+                        Shelf::Quick => 0,
                         Shelf::Track => kept.trackers.how_many_on(),
                         _ => kept.on.iter().filter(|c| c.shelf() == shelf).count(),
                     },
@@ -64,61 +64,50 @@ impl Cheats {
         if self.shelf == Shelf::Track {
             self.draw_trackers(ui, drawn, [x, y, w], &kept.trackers);
         } else {
-            let mut y = y;
-            for cheat in Cheat::ALL.into_iter().filter(|c| c.shelf() == self.shelf) {
-                self.draw_cheat(ui, drawn, [x, y, w.min(940.0), ROW], cheat, kept);
-                y += ROW;
-            }
+            self.draw_cards(ui, drawn, [x, y, w], kept);
         }
         whole
     }
 
-    fn draw_cheat(
-        &self,
-        ui: &mut Ui<'_>,
-        drawn: &mut Drawn,
-        rect: [f32; 4],
-        cheat: Cheat,
-        kept: &Kept,
-    ) {
-        let on = f32::from(u8::from(kept.on.contains(&cheat)));
-        let knob = self.motion.to(cheat.key(), on);
-        let choices: Vec<(String, Act, bool)> = match cheat {
-            Cheat::Fly | Cheat::Speed => {
-                let now = if cheat == Cheat::Fly {
-                    kept.fly
-                } else {
-                    kept.speed
-                };
-                (1..=LEVELS)
-                    .map(|l| (l.to_string(), Act::Level(cheat, l), l == now))
-                    .collect()
-            }
-            Cheat::Radar => [Side::Left, Side::Right]
-                .map(|side| {
-                    let key = match side {
-                        Side::Left => "side.left",
-                        Side::Right => "side.right",
-                    };
-                    (tr(key), Act::Side(side), side == kept.side)
-                })
-                .into(),
-            _ => Vec::new(),
+    /// The shelf's cheats, a card each.
+    fn draw_cards(&self, ui: &mut Ui<'_>, drawn: &mut Drawn, at: [f32; 3], kept: &Kept) {
+        let cheats: Vec<Cheat> = if self.shelf == Shelf::Quick {
+            // The stars first, then whatever else is on.
+            let others = Cheat::ALL.into_iter().filter(|c| kept.on.contains(c));
+            let others = others.filter(|c| !kept.stars.contains(c));
+            (kept.stars.iter().copied()).chain(others).collect()
+        } else {
+            (Cheat::ALL.into_iter())
+                .filter(|c| c.shelf() == self.shelf)
+                .collect()
         };
-        let more = if choices.is_empty() { 0.0 } else { 250.0 };
-        let (name, about) = (tr(cheat.key()), tr(&format!("{}.about", cheat.key())));
-        let left = kit::switch_row(
-            ui,
-            drawn,
-            rect,
-            (&name, &about),
-            Act::Toggle(cheat),
-            knob,
-            more,
-        );
-        if !choices.is_empty() {
-            let place = [left, rect[1] + (ROW - 44.0) / 2.0, more - 22.0, 44.0];
-            kit::segments(ui, drawn, place, choices);
+        if cheats.is_empty() {
+            let [x, mut y, w] = at;
+            for line in lines(ui, 18.0, &tr("quick.none"), w.min(760.0)) {
+                ui.text(Face::Regular, 18.0, x, y, kit::SOFT, &line);
+                y += 28.0;
+            }
+            return;
+        }
+        let choices: Vec<_> = cheats.iter().map(|c| choices(*c, kept)).collect();
+        let tall: Vec<bool> = choices.iter().map(|c| !c.is_empty()).collect();
+        let (places, _) = kit::grid(at, &tall);
+        for ((cheat, choices), rect) in cheats.into_iter().zip(choices).zip(places) {
+            // The stars always fit: only the others that are on may be too many for the page.
+            if rect[1] + rect[3] > ui.h {
+                break;
+            }
+            let on = f32::from(u8::from(kept.on.contains(&cheat)));
+            let (name, about) = (tr(cheat.key()), tr(&format!("{}.about", cheat.key())));
+            let card = kit::Card {
+                name: &name,
+                about: &about,
+                act: Act::Toggle(cheat),
+                knob: self.motion.to(cheat.key(), on),
+                star: Some((Act::Star(cheat), kept.stars.contains(&cheat))),
+                choices,
+            };
+            kit::card(ui, drawn, rect, card);
         }
     }
 
@@ -284,6 +273,26 @@ impl Cheats {
                 &text,
             );
         }
+    }
+}
+
+/// What a cheat lets the player choose besides on and off.
+fn choices(cheat: Cheat, kept: &Kept) -> Vec<(String, Act, bool)> {
+    match cheat {
+        Cheat::Fly | Cheat::Speed => {
+            let now = if cheat == Cheat::Fly {
+                kept.fly
+            } else {
+                kept.speed
+            };
+            (1..=LEVELS)
+                .map(|l| (l.to_string(), Act::Level(cheat, l), l == now))
+                .collect()
+        }
+        Cheat::Radar => [(Side::Left, "side.left"), (Side::Right, "side.right")]
+            .map(|(side, key)| (tr(key), Act::Side(side), side == kept.side))
+            .into(),
+        _ => Vec::new(),
     }
 }
 

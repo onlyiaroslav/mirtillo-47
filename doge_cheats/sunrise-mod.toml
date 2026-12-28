@@ -2,7 +2,7 @@
 # packaging/android/official_mods.py writes it into the package.
 id = "doge_cheats"
 name = "Cheats"
-version = "1.0.0"
+version = "1.1.0"
 description = "Doge Client's cheats, for single player and for servers whose rules allow them. Everything is off at first."
 authors = ["Iaroslav Derevenskikh"]
 license = "PolyForm-Shield-1.0.0"

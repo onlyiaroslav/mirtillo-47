@@ -1,7 +1,7 @@
 //! What the cheats keep on the screen while playing: the radar, the list of what is on, where the
 //! player is, and whom they are fighting.
 use super::trackers::{Mark, Target};
-use super::{Cheat, Cheats, tr};
+use super::{Act, Cheat, Cheats, tr};
 use crate::game::ClientGame;
 use crate::game::client_side::panel::{fit, kit};
 use serde::{Deserialize, Serialize};
@@ -23,6 +23,9 @@ const RADIUS: f32 = 78.0;
 /// Under the touch menu's button and the pause one.
 const TOP: f32 = 70.0;
 const EDGE: f32 = 18.0;
+/// How high the stars' buttons are, for a thumb, and how far apart.
+const STAR: f32 = 46.0;
+const STAR_GAP: f32 = 8.0;
 const GROUND: u32 = color::hex(0x0c0c0e, 178);
 /// The card of a fight stays this long after the last hit.
 const FIGHT: Duration = Duration::from_secs(6);
@@ -39,7 +42,12 @@ pub fn on_radar(yaw: f32, dx: f64, dz: f64) -> ([f32; 2], bool) {
 }
 
 impl Cheats {
-    pub(super) fn draw_screen(&self, game: &ClientGame<'_>, ui: &mut Ui<'_>) {
+    pub(super) fn draw_screen(
+        &self,
+        game: &ClientGame<'_>,
+        ui: &mut Ui<'_>,
+        drawn: &mut kit::Drawn<Act>,
+    ) {
         let Some(player) = game.common.player.as_ref() else {
             return;
         };
@@ -47,6 +55,9 @@ impl Cheats {
         let side = self.kept.as_ref().map(|k| k.side).unwrap_or_default();
         let left = side == Side::Left;
         let mut y = TOP;
+        if self.draw_stars(ui, drawn, left) {
+            y += STAR + 12.0;
+        }
         let x = if left {
             EDGE
         } else {
@@ -98,6 +109,34 @@ impl Cheats {
         if self.runs(Cheat::TargetCard) {
             self.draw_fight(game, ui);
         }
+    }
+
+    /// A button for each cheat with a star, side by side; false without any.
+    fn draw_stars(&self, ui: &mut Ui<'_>, drawn: &mut kit::Drawn<Act>, left: bool) -> bool {
+        let Some(kept) = self.kept.as_ref().filter(|k| !k.stars.is_empty()) else {
+            return false;
+        };
+        let names: Vec<(Cheat, String)> = kept.stars.iter().map(|c| (*c, tr(c.key()))).collect();
+        let wide: Vec<f32> = (names.iter())
+            .map(|(_, name)| ui.measure(Face::Semibold, 15.0, name) + 28.0)
+            .collect();
+        for ((cheat, name), rect) in names.iter().zip(stars(&wide, ui.w, left)) {
+            let on = kept.on.contains(cheat);
+            let [x, y, w, h] = rect;
+            let (ground, ink) = if on {
+                (kit::GOLD, kit::ON_GOLD)
+            } else {
+                (GROUND, kit::INK)
+            };
+            ui.rounded(x, y, w, h, 8.0, ground);
+            if !on {
+                ui.border(x, y, w, h, 8.0, kit::RULE);
+            }
+            let name = fit(ui, Face::Semibold, 15.0, name, w - 12.0);
+            ui.text_centered(Face::Semibold, 15.0, x + w / 2.0, y + 12.0, ink, &name);
+            drawn.push((rect, Act::Toggle(*cheat)));
+        }
+        true
     }
 
     fn draw_radar(
@@ -202,6 +241,24 @@ impl Cheats {
     }
 }
 
+/// Where the buttons stand, as wide as they ask: a row from the edge at their side that leaves the
+/// middle of the screen free, all narrower when they would not fit.
+fn stars(wide: &[f32], screen: f32, left: bool) -> Vec<[f32; 4]> {
+    let gaps = STAR_GAP * wide.len().saturating_sub(1) as f32;
+    let room = screen * 0.42 - EDGE - gaps;
+    let all: f32 = wide.iter().sum();
+    let k = (room / all.max(1.0)).min(1.0);
+    let whole = all * k + gaps;
+    let mut x = if left { EDGE } else { screen - EDGE - whole };
+    (wide.iter())
+        .map(|w| {
+            let at = [x, TOP, w * k, STAR];
+            x += w * k + STAR_GAP;
+            at
+        })
+        .collect()
+}
+
 /// The card of a fight.
 pub fn fight(ui: &mut Ui<'_>, name: &str, [health, most]: [f32; 2], away: f64) {
     let (w, h) = (300.0, 66.0);
@@ -252,6 +309,25 @@ pub fn gui(argb: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_stars_buttons_stay_at_their_side_and_apart() {
+        for (left, wide) in [(true, vec![70.0; 3]), (false, vec![180.0; 5])] {
+            let places = stars(&wide, 1300.0, left);
+            assert_eq!(places.len(), wide.len());
+            for p in places.windows(2) {
+                assert!(p[0][0] + p[0][2] < p[1][0]);
+            }
+            let (first, last) = (places[0], places[places.len() - 1]);
+            if left {
+                assert!(first[0] == EDGE && last[0] + last[2] <= 1300.0 * 0.42);
+            } else {
+                assert!(first[0] >= 1300.0 * 0.58 - 1e-3);
+                assert!((last[0] + last[2] - (1300.0 - EDGE)).abs() < 1e-3);
+            }
+        }
+        assert!(stars(&[], 1300.0, true).is_empty());
+    }
 
     #[test]
     fn what_is_ahead_is_up_and_what_is_far_is_on_the_edge() {

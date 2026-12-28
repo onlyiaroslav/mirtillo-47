@@ -11,6 +11,7 @@ developers. They are not part of the client: a player downloads them from the la
 ## The cheats
 
 - Everything is off at first.
+- The star of a cheat makes it a button on the screen while you play, up to five.
 - In single player they are free to use. On a server **nothing works** until you say that server allows cheats, and the
   answer is kept for that address alone.
 - Use them on anarchy servers or your friends' ones. Anywhere else you can be banned for good, and you spoil the game for
